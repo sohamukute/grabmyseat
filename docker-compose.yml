@@ -1,0 +1,8 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: gms
+      POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:-gms}
+      POSTGRES_DB: booking
+    ports: ["5432:5432"]

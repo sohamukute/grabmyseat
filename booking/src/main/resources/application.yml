@@ -1,0 +1,9 @@
+server:
+  port: ${PORT:8080}
+spring:
+  application:
+    name: booking
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/booking}
+    username: ${DB_OWNER:gms}
+    password: ${DB_OWNER_PASSWORD:gms}
