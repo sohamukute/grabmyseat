@@ -7,3 +7,5 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/booking}
     username: ${DB_OWNER:gms}
     password: ${DB_OWNER_PASSWORD:gms}
+grabmyseat:
+  seed-password: ${SEED_PASSWORD:pass}
