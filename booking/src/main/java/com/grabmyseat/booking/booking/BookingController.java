@@ -27,7 +27,7 @@ public class BookingController {
     }
 
     @PostMapping
-    public ResponseEntity<Map<String, UUID>> book(@RequestBody BookingRequest request, Principal principal) {
+    public synchronized ResponseEntity<Map<String, UUID>> book(@RequestBody BookingRequest request, Principal principal) {
         UUID bookingId = bookings.book(users.idOf(principal), request);
         return ResponseEntity.accepted().body(Map.of("bookingId", bookingId));
     }
