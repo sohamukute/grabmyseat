@@ -6,3 +6,8 @@ services:
       POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:-gms}
       POSTGRES_DB: booking
     ports: ["5432:5432"]
+  nginx:
+    image: nginx:1.27
+    ports: ["8000:80"]
+    volumes: ["./nginx/nginx.conf:/etc/nginx/nginx.conf:ro"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
