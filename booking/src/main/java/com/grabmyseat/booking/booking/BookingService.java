@@ -34,12 +34,11 @@ public class BookingService {
 
         UUID bookingId = UUID.randomUUID();
         for (long seatId : seatIds) {
-            String status = jdbc.queryForObject("SELECT status FROM seats WHERE id = ? AND event_id = ?",
+            String status = jdbc.queryForObject("SELECT status FROM seats WHERE id = ? AND event_id = ? FOR UPDATE",
                     String.class, seatId, request.eventId());
             if (!"AVAILABLE".equals(status)) {
                 throw new SeatTakenException();
             }
-            // the race lives between the check above and this line
             jdbc.update("UPDATE seats SET status = 'SOLD', booking_id = ? WHERE id = ?", bookingId, seatId);
         }
         jdbc.update("INSERT INTO bookings (id, user_id, event_id, seat_count, status) VALUES (?, ?, ?, ?, 'CONFIRMED')",
