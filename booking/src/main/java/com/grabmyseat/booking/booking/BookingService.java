@@ -1,13 +1,12 @@
 package com.grabmyseat.booking.booking;
 
-import com.grabmyseat.booking.seat.SeatTakenException;
+import com.grabmyseat.booking.seat.SeatHolder;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class BookingService {
@@ -16,13 +15,14 @@ public class BookingService {
 
     public record BookingView(UUID id, String status, int seatCount, List<Long> seatIds) {}
 
+    private final SeatHolder seatHolder;
     private final JdbcTemplate jdbc;
 
-    public BookingService(JdbcTemplate jdbc) {
+    public BookingService(SeatHolder seatHolder, JdbcTemplate jdbc) {
+        this.seatHolder = seatHolder;
         this.jdbc = jdbc;
     }
 
-    @Transactional
     public UUID book(long userId, BookingRequest request) {
         List<Long> seatIds = request.seatIds();
         if (seatIds == null || seatIds.isEmpty() || seatIds.size() > 4) {
@@ -32,18 +32,7 @@ public class BookingService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Each seat can be picked only once.");
         }
 
-        UUID bookingId = UUID.randomUUID();
-        for (long seatId : seatIds) {
-            String status = jdbc.queryForObject("SELECT status FROM seats WHERE id = ? AND event_id = ? FOR UPDATE",
-                    String.class, seatId, request.eventId());
-            if (!"AVAILABLE".equals(status)) {
-                throw new SeatTakenException();
-            }
-            jdbc.update("UPDATE seats SET status = 'SOLD', booking_id = ? WHERE id = ?", bookingId, seatId);
-        }
-        jdbc.update("INSERT INTO bookings (id, user_id, event_id, seat_count, status) VALUES (?, ?, ?, ?, 'CONFIRMED')",
-                bookingId, userId, request.eventId(), seatIds.size());
-        return bookingId;
+        return seatHolder.holdSeats(request.eventId(), seatIds, userId);
     }
 
     public BookingView find(UUID id, long userId) {
