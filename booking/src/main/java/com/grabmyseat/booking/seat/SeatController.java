@@ -1,5 +1,6 @@
 package com.grabmyseat.booking.seat;
 
+import com.grabmyseat.booking.capacity.CapacityGate;
 import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,18 +15,17 @@ public class SeatController {
     public record Event(long id, String name, long seatsLeft) {}
 
     private final JdbcTemplate jdbc;
+    private final CapacityGate capacity;
 
-    public SeatController(JdbcTemplate jdbc) {
+    public SeatController(JdbcTemplate jdbc, CapacityGate capacity) {
         this.jdbc = jdbc;
+        this.capacity = capacity;
     }
 
     @GetMapping("/api/events")
     public List<Event> events() {
-        return jdbc.query("""
-                SELECT e.id, e.name, count(s.id) FILTER (WHERE s.status = 'AVAILABLE')
-                FROM events e LEFT JOIN seats s ON s.event_id = e.id
-                GROUP BY e.id, e.name ORDER BY e.id
-                """, (rs, n) -> new Event(rs.getLong(1), rs.getString(2), rs.getLong(3)));
+        return jdbc.query("SELECT id, name FROM events ORDER BY id",
+                (rs, n) -> new Event(rs.getLong(1), rs.getString(2), capacity.remaining(rs.getLong(1))));
     }
 
     @GetMapping("/api/events/{id}/seats")

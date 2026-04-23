@@ -1,6 +1,8 @@
 package com.grabmyseat.booking.booking;
 
+import com.grabmyseat.booking.capacity.CapacityGate;
 import com.grabmyseat.booking.seat.SeatHolder;
+import com.grabmyseat.booking.seat.SeatTakenException;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
@@ -15,10 +17,12 @@ public class BookingService {
 
     public record BookingView(UUID id, String status, int seatCount, List<Long> seatIds) {}
 
+    private final CapacityGate capacity;
     private final SeatHolder seatHolder;
     private final JdbcTemplate jdbc;
 
-    public BookingService(SeatHolder seatHolder, JdbcTemplate jdbc) {
+    public BookingService(CapacityGate capacity, SeatHolder seatHolder, JdbcTemplate jdbc) {
+        this.capacity = capacity;
         this.seatHolder = seatHolder;
         this.jdbc = jdbc;
     }
@@ -32,7 +36,16 @@ public class BookingService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Each seat can be picked only once.");
         }
 
-        return seatHolder.holdSeats(request.eventId(), seatIds, userId);
+        long eventId = request.eventId();
+        if (!capacity.take(eventId, seatIds.size())) {
+            throw new ApiException(HttpStatus.CONFLICT, "Sold out.");
+        }
+        try {
+            return seatHolder.holdSeats(eventId, seatIds, userId);
+        } catch (SeatTakenException e) {
+            capacity.giveBack(eventId, seatIds.size());
+            throw e;
+        }
     }
 
     public BookingView find(UUID id, long userId) {

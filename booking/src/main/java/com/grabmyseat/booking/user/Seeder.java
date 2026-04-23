@@ -1,5 +1,6 @@
 package com.grabmyseat.booking.user;
 
+import com.grabmyseat.booking.capacity.CapacityGate;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
@@ -12,10 +13,12 @@ import org.springframework.stereotype.Component;
 public class Seeder implements CommandLineRunner {
 
     private final JdbcTemplate jdbc;
+    private final CapacityGate capacity;
     private final String seedPassword;
 
-    public Seeder(JdbcTemplate jdbc, @Value("${grabmyseat.seed-password}") String seedPassword) {
+    public Seeder(JdbcTemplate jdbc, CapacityGate capacity, @Value("${grabmyseat.seed-password}") String seedPassword) {
         this.jdbc = jdbc;
+        this.capacity = capacity;
         this.seedPassword = seedPassword;
     }
 
@@ -31,5 +34,13 @@ public class Seeder implements CommandLineRunner {
             }
             jdbc.batchUpdate("INSERT INTO users (username, password_hash) VALUES (?, ?) ON CONFLICT DO NOTHING", rows);
         }
+
+        jdbc.query("""
+                SELECT e.id, count(s.id) FILTER (WHERE s.status = 'AVAILABLE')
+                FROM events e LEFT JOIN seats s ON s.event_id = e.id
+                GROUP BY e.id
+                """, rs -> {
+            capacity.init(rs.getLong(1), rs.getLong(2));
+        });
     }
 }
