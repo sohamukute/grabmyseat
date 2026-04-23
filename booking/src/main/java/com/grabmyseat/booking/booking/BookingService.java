@@ -37,13 +37,13 @@ public class BookingService {
         }
 
         long eventId = request.eventId();
-        if (!capacity.take(eventId, seatIds.size())) {
+        if (capacity.reserve(eventId, seatIds.size()) == -1) {
             throw new ApiException(HttpStatus.CONFLICT, "Sold out.");
         }
         try {
             return seatHolder.holdSeats(eventId, seatIds, userId);
         } catch (SeatTakenException e) {
-            capacity.giveBack(eventId, seatIds.size());
+            capacity.release(eventId, seatIds.size());
             throw e;
         }
     }

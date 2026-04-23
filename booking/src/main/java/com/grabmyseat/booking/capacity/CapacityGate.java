@@ -1,29 +1,28 @@
 package com.grabmyseat.booking.capacity;
 
+import java.util.List;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
 @Component
 public class CapacityGate {
 
     private final StringRedisTemplate redis;
+    private final RedisScript<Long> reserve = RedisScript.of(new ClassPathResource("lua/reserve.lua"), Long.class);
+    private final RedisScript<Long> release = RedisScript.of(new ClassPathResource("lua/release.lua"), Long.class);
 
     public CapacityGate(StringRedisTemplate redis) {
         this.redis = redis;
     }
 
-    public boolean take(long eventId, int qty) {
-        String key = key(eventId);
-        long left = Long.parseLong(redis.opsForValue().get(key));
-        if (left < qty) {
-            return false;
-        }
-        redis.opsForValue().decrement(key, qty);
-        return true;
+    public long reserve(long eventId, int qty) {
+        return redis.execute(reserve, List.of(key(eventId)), String.valueOf(qty));
     }
 
-    public void giveBack(long eventId, int qty) {
-        redis.opsForValue().increment(key(eventId), qty);
+    public void release(long eventId, int qty) {
+        redis.execute(release, List.of(key(eventId)), String.valueOf(qty));
     }
 
     public long remaining(long eventId) {
