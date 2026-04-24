@@ -29,7 +29,7 @@ public class FlashSaleSimulation extends Simulation {
         int qty = ThreadLocalRandom.current().nextInt(1, 5);
         String seats = IntStream.range(start, start + qty)
                 .mapToObj(String::valueOf).collect(Collectors.joining(","));
-        return Map.<String, Object>of("seats", seats);
+        return Map.<String, Object>of("seats", seats, "requestId", UUID.randomUUID().toString());
     }).iterator();
 
     ScenarioBuilder buyers = scenario("flash sale")
@@ -38,7 +38,7 @@ public class FlashSaleSimulation extends Simulation {
             .exec(http("book")
                     .post("/api/bookings")
                     .basicAuth("#{user}", "#{password}")
-                    .body(StringBody("{\"eventId\":1,\"seatIds\":[#{seats}]}"))
+                    .body(StringBody("{\"eventId\":1,\"seatIds\":[#{seats}],\"requestId\":\"#{requestId}\"}"))
                     .check(status().in(202, 409)));
 
     {

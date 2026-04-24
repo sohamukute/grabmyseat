@@ -17,12 +17,12 @@ public class CapacityGate {
         this.redis = redis;
     }
 
-    public long reserve(long eventId, int qty) {
-        return redis.execute(reserve, List.of(key(eventId)), String.valueOf(qty));
+    public long reserve(long eventId, String requestId, int qty) {
+        return redis.execute(reserve, keys(eventId), requestId, String.valueOf(qty));
     }
 
-    public void release(long eventId, int qty) {
-        redis.execute(release, List.of(key(eventId)), String.valueOf(qty));
+    public void release(long eventId, String requestId) {
+        redis.execute(release, keys(eventId), requestId);
     }
 
     public long remaining(long eventId) {
@@ -32,6 +32,11 @@ public class CapacityGate {
 
     public void init(long eventId, long seats) {
         redis.opsForValue().setIfAbsent(key(eventId), String.valueOf(seats));
+    }
+
+    private static List<String> keys(long eventId) {
+        String tag = "{" + eventId + "}";
+        return List.of("cap:" + tag, "resv:" + tag);
     }
 
     private static String key(long eventId) {

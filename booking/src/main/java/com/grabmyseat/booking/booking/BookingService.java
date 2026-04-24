@@ -6,6 +6,7 @@ import com.grabmyseat.booking.seat.SeatTakenException;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -13,7 +14,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class BookingService {
 
-    public record BookingRequest(long eventId, List<Long> seatIds) {}
+    public record BookingRequest(long eventId, List<Long> seatIds, UUID requestId) {}
 
     public record BookingView(UUID id, String status, int seatCount, List<Long> seatIds) {}
 
@@ -29,22 +30,30 @@ public class BookingService {
 
     public UUID book(long userId, BookingRequest request) {
         List<Long> seatIds = request.seatIds();
-        if (seatIds == null || seatIds.isEmpty() || seatIds.size() > 4) {
+        if (request.requestId() == null || seatIds == null || seatIds.isEmpty() || seatIds.size() > 4) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Pick between 1 and 4 seats.");
         }
         if (new HashSet<>(seatIds).size() != seatIds.size()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Each seat can be picked only once.");
         }
 
+        UUID existing = findExisting(userId, request.requestId());
+        if (existing != null) {
+            return existing;
+        }
+
         long eventId = request.eventId();
-        if (capacity.reserve(eventId, seatIds.size()) == -1) {
+        String requestId = request.requestId().toString();
+        if (capacity.reserve(eventId, requestId, seatIds.size()) == -1) {
             throw new ApiException(HttpStatus.CONFLICT, "Sold out.");
         }
         try {
-            return seatHolder.holdSeats(eventId, seatIds, userId);
+            return seatHolder.holdSeats(eventId, seatIds, userId, request.requestId());
         } catch (SeatTakenException e) {
-            capacity.release(eventId, seatIds.size());
+            capacity.release(eventId, requestId);
             throw e;
+        } catch (DuplicateKeyException e) {
+            return findExisting(userId, request.requestId());
         }
     }
 
@@ -56,5 +65,11 @@ public class BookingService {
         }
         List<Long> seatIds = jdbc.queryForList("SELECT id FROM seats WHERE booking_id = ? ORDER BY id", Long.class, id);
         return new BookingView(id, rows.get(0).status(), rows.get(0).seatCount(), seatIds);
+    }
+
+    private UUID findExisting(long userId, UUID requestId) {
+        List<UUID> ids = jdbc.queryForList("SELECT id FROM bookings WHERE user_id = ? AND request_id = ?",
+                UUID.class, userId, requestId);
+        return ids.isEmpty() ? null : ids.get(0);
     }
 }
