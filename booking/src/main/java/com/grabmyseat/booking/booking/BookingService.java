@@ -6,6 +6,9 @@ import com.grabmyseat.booking.seat.SeatTakenException;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -20,11 +23,13 @@ public class BookingService {
 
     private final CapacityGate capacity;
     private final SeatHolder seatHolder;
+    private final RedissonClient redisson;
     private final JdbcTemplate jdbc;
 
-    public BookingService(CapacityGate capacity, SeatHolder seatHolder, JdbcTemplate jdbc) {
+    public BookingService(CapacityGate capacity, SeatHolder seatHolder, RedissonClient redisson, JdbcTemplate jdbc) {
         this.capacity = capacity;
         this.seatHolder = seatHolder;
+        this.redisson = redisson;
         this.jdbc = jdbc;
     }
 
@@ -47,6 +52,12 @@ public class BookingService {
         if (capacity.reserve(eventId, requestId, seatIds.size()) == -1) {
             throw new ApiException(HttpStatus.CONFLICT, "Sold out.");
         }
+        List<RLock> locks = seatIds.stream()
+                .map(id -> redisson.getLock("lock:seat:{" + eventId + "}:" + id))
+                .toList();
+        for (RLock lock : locks) {
+            lock.lock(10, TimeUnit.SECONDS);
+        }
         try {
             return seatHolder.holdSeats(eventId, seatIds, userId, request.requestId());
         } catch (SeatTakenException e) {
@@ -54,6 +65,12 @@ public class BookingService {
             throw e;
         } catch (DuplicateKeyException e) {
             return findExisting(userId, request.requestId());
+        } finally {
+            for (RLock lock : locks) {
+                if (lock.isHeldByCurrentThread()) {
+                    lock.unlock();
+                }
+            }
         }
     }
 

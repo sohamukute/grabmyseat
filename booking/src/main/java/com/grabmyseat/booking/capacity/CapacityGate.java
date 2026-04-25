@@ -1,45 +1,60 @@
 package com.grabmyseat.booking.capacity;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import org.redisson.api.RScript;
+import org.redisson.api.RedissonClient;
+import org.redisson.client.codec.StringCodec;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
 @Component
 public class CapacityGate {
 
-    private final StringRedisTemplate redis;
-    private final RedisScript<Long> reserve = RedisScript.of(new ClassPathResource("lua/reserve.lua"), Long.class);
-    private final RedisScript<Long> release = RedisScript.of(new ClassPathResource("lua/release.lua"), Long.class);
+    private final RedissonClient redisson;
+    private final RScript script;
+    private final String reserveSha;
+    private final String releaseSha;
 
-    public CapacityGate(StringRedisTemplate redis) {
-        this.redis = redis;
+    public CapacityGate(RedissonClient redisson) {
+        this.redisson = redisson;
+        this.script = redisson.getScript(StringCodec.INSTANCE);
+        this.reserveSha = script.scriptLoad(read("lua/reserve.lua"));
+        this.releaseSha = script.scriptLoad(read("lua/release.lua"));
     }
 
     public long reserve(long eventId, String requestId, int qty) {
-        return redis.execute(reserve, keys(eventId), requestId, String.valueOf(qty));
+        Long r = script.evalSha(RScript.Mode.READ_WRITE, reserveSha, RScript.ReturnType.INTEGER,
+                keys(eventId), requestId, String.valueOf(qty));
+        return r;
     }
 
     public void release(long eventId, String requestId) {
-        redis.execute(release, keys(eventId), requestId);
+        script.evalSha(RScript.Mode.READ_WRITE, releaseSha, RScript.ReturnType.INTEGER,
+                keys(eventId), requestId);
     }
 
     public long remaining(long eventId) {
-        String v = redis.opsForValue().get(key(eventId));
+        String v = (String) redisson.getBucket("cap:{" + eventId + "}", StringCodec.INSTANCE).get();
         return v == null ? 0 : Long.parseLong(v);
     }
 
     public void init(long eventId, long seats) {
-        redis.opsForValue().setIfAbsent(key(eventId), String.valueOf(seats));
+        redisson.getBucket("cap:{" + eventId + "}", StringCodec.INSTANCE).setIfAbsent(String.valueOf(seats));
     }
 
-    private static List<String> keys(long eventId) {
+    private static List<Object> keys(long eventId) {
         String tag = "{" + eventId + "}";
         return List.of("cap:" + tag, "resv:" + tag);
     }
 
-    private static String key(long eventId) {
-        return "cap:{" + eventId + "}";
+    private static String read(String path) {
+        try {
+            return new ClassPathResource(path).getContentAsString(StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 }
