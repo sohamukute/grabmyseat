@@ -52,12 +52,13 @@ public class BookingService {
         if (capacity.reserve(eventId, requestId, seatIds.size()) == -1) {
             throw new ApiException(HttpStatus.CONFLICT, "Sold out.");
         }
-        List<RLock> locks = seatIds.stream()
+        // sorted so two group bookings never wait on each other in opposite order
+        RLock[] locks = seatIds.stream()
+                .sorted()
                 .map(id -> redisson.getLock("lock:seat:{" + eventId + "}:" + id))
-                .toList();
-        for (RLock lock : locks) {
-            lock.lock(10, TimeUnit.SECONDS);
-        }
+                .toArray(RLock[]::new);
+        RLock allSeats = redisson.getMultiLock(locks);
+        allSeats.lock(10, TimeUnit.SECONDS);
         try {
             return seatHolder.holdSeats(eventId, seatIds, userId, request.requestId());
         } catch (SeatTakenException e) {
@@ -66,11 +67,7 @@ public class BookingService {
         } catch (DuplicateKeyException e) {
             return findExisting(userId, request.requestId());
         } finally {
-            for (RLock lock : locks) {
-                if (lock.isHeldByCurrentThread()) {
-                    lock.unlock();
-                }
-            }
+            allSeats.unlock();
         }
     }
 
