@@ -58,10 +58,26 @@ public class BookingService {
                 .map(id -> redisson.getLock("lock:seat:{" + eventId + "}:" + id))
                 .toArray(RLock[]::new);
         RLock allSeats = redisson.getMultiLock(locks);
-        allSeats.lock(10, TimeUnit.SECONDS);
+        boolean locked;
+        try {
+            locked = allSeats.tryLock(200, 10_000, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            locked = false;
+        }
+        if (!locked) {
+            capacity.release(eventId, requestId);
+            throw new ApiException(HttpStatus.CONFLICT, "Those seats are being booked right now. Pick others.");
+        }
+
         try {
             return seatHolder.holdSeats(eventId, seatIds, userId, request.requestId());
         } catch (SeatTakenException e) {
+            // a double tap waits on the lock, then finds its own seats HELD; releasing would undo the first tap
+            UUID done = findExisting(userId, request.requestId());
+            if (done != null) {
+                return done;
+            }
             capacity.release(eventId, requestId);
             throw e;
         } catch (DuplicateKeyException e) {
