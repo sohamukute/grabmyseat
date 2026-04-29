@@ -45,6 +45,10 @@ public class CapacityGate {
         redisson.getBucket("cap:{" + eventId + "}", StringCodec.INSTANCE).setIfAbsent(String.valueOf(seats));
     }
 
+    public void reset(long eventId, long seats) {
+        redisson.getBucket("cap:{" + eventId + "}", StringCodec.INSTANCE).set(String.valueOf(seats));
+    }
+
     private static List<Object> keys(long eventId) {
         String tag = "{" + eventId + "}";
         return List.of("cap:" + tag, "resv:" + tag);
