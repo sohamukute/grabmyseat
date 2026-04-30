@@ -24,8 +24,19 @@ public class WaitingRoomController {
 
     @PostMapping("/join")
     public Map<String, Object> join(@PathVariable long eventId, Principal principal) {
-        admission.join(eventId, users.idOf(principal));
-        return Map.of("joined", true);
+        long userId = users.idOf(principal);
+        String permit = admission.storedPermit(eventId, userId);
+        if (permit != null) return Map.of("position", 0, "permit", permit);
+        return Map.of("position", admission.join(eventId, userId));
+    }
+
+    @GetMapping("/position")
+    public Map<String, Object> position(@PathVariable long eventId, Principal principal) {
+        long userId = users.idOf(principal);
+        String permit = admission.storedPermit(eventId, userId);
+        if (permit != null) return Map.of("position", 0, "permit", permit);
+        Integer position = admission.position(eventId, userId);
+        return Map.of("position", position == null ? 0 : position);
     }
 
     @GetMapping("/permit")
