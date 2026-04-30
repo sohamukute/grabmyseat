@@ -1,6 +1,7 @@
 package com.grabmyseat.booking.booking;
 
 import com.grabmyseat.booking.capacity.CapacityGate;
+import com.grabmyseat.booking.room.Admission;
 import com.grabmyseat.booking.seat.SeatHolder;
 import com.grabmyseat.booking.seat.SeatTakenException;
 import java.util.HashSet;
@@ -9,6 +10,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -23,17 +25,23 @@ public class BookingService {
 
     private final CapacityGate capacity;
     private final SeatHolder seatHolder;
+    private final Admission admission;
     private final RedissonClient redisson;
     private final JdbcTemplate jdbc;
+    private final boolean permitRequired;
 
-    public BookingService(CapacityGate capacity, SeatHolder seatHolder, RedissonClient redisson, JdbcTemplate jdbc) {
+    public BookingService(CapacityGate capacity, SeatHolder seatHolder, Admission admission,
+                          RedissonClient redisson, JdbcTemplate jdbc,
+                          @Value("${grabmyseat.permit-required}") boolean permitRequired) {
         this.capacity = capacity;
         this.seatHolder = seatHolder;
+        this.admission = admission;
         this.redisson = redisson;
         this.jdbc = jdbc;
+        this.permitRequired = permitRequired;
     }
 
-    public UUID book(long userId, BookingRequest request) {
+    public UUID book(long userId, BookingRequest request, String permit) {
         List<Long> seatIds = request.seatIds();
         if (request.requestId() == null || seatIds == null || seatIds.isEmpty() || seatIds.size() > 4) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Pick between 1 and 4 seats.");
@@ -48,6 +56,7 @@ public class BookingService {
         }
 
         long eventId = request.eventId();
+        checkPermit(eventId, permit);
         String requestId = request.requestId().toString();
         if (capacity.reserve(eventId, requestId, seatIds.size()) == -1) {
             throw new ApiException(HttpStatus.CONFLICT, "Sold out.");
@@ -95,6 +104,18 @@ public class BookingService {
         }
         List<Long> seatIds = jdbc.queryForList("SELECT id FROM seats WHERE booking_id = ? ORDER BY id", Long.class, id);
         return new BookingView(id, rows.get(0).status(), rows.get(0).seatCount(), seatIds);
+    }
+
+    private void checkPermit(long eventId, String permit) {
+        if (!permitRequired) {
+            return;
+        }
+        if (permit == null || permit.isBlank()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "A permit from the waiting room is required.");
+        }
+        if (!admission.valid(eventId, permit)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Invalid permit.");
+        }
     }
 
     private UUID findExisting(long userId, UUID requestId) {

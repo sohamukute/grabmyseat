@@ -13,3 +13,4 @@ spring:
       port: 6379
 grabmyseat:
   seed-password: ${SEED_PASSWORD:pass}
+  permit-required: ${PERMIT_REQUIRED:true}

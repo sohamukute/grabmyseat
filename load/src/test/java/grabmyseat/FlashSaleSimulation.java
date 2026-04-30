@@ -9,6 +9,7 @@ import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.*;
 
+// run against a server started with PERMIT_REQUIRED=false
 public class FlashSaleSimulation extends Simulation {
 
     String baseUrl = System.getProperty("baseUrl", "http://localhost:8080");

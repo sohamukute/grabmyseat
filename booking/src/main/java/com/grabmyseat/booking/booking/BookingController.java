@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -27,8 +28,10 @@ public class BookingController {
     }
 
     @PostMapping
-    public ResponseEntity<Map<String, UUID>> book(@RequestBody BookingRequest request, Principal principal) {
-        UUID bookingId = bookings.book(users.idOf(principal), request);
+    public ResponseEntity<Map<String, UUID>> book(@RequestBody BookingRequest request,
+                                                  @RequestHeader(value = "X-Permit", required = false) String permit,
+                                                  Principal principal) {
+        UUID bookingId = bookings.book(users.idOf(principal), request, permit);
         return ResponseEntity.accepted().body(Map.of("bookingId", bookingId));
     }
 
