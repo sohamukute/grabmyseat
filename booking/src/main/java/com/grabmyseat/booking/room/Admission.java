@@ -20,12 +20,6 @@ public class Admission {
         this.jdbc = jdbc;
     }
 
-    public int join(long eventId, long userId) {
-        RScoredSortedSet<String> room = room(eventId);
-        room.addIfAbsent(System.currentTimeMillis(), String.valueOf(userId));
-        return room.rank(String.valueOf(userId)) + 1;
-    }
-
     public Integer position(long eventId, long userId) {
         Integer rank = room(eventId).rank(String.valueOf(userId));
         return rank == null ? null : rank + 1;
