@@ -1,7 +1,7 @@
 package com.grabmyseat.booking.booking;
 
 import com.grabmyseat.booking.capacity.CapacityGate;
-import com.grabmyseat.booking.room.Admission;
+import com.grabmyseat.booking.room.PermitService;
 import com.grabmyseat.booking.seat.SeatHolder;
 import com.grabmyseat.booking.seat.SeatTakenException;
 import java.util.HashSet;
@@ -25,17 +25,17 @@ public class BookingService {
 
     private final CapacityGate capacity;
     private final SeatHolder seatHolder;
-    private final Admission admission;
+    private final PermitService permits;
     private final RedissonClient redisson;
     private final JdbcTemplate jdbc;
     private final boolean permitRequired;
 
-    public BookingService(CapacityGate capacity, SeatHolder seatHolder, Admission admission,
+    public BookingService(CapacityGate capacity, SeatHolder seatHolder, PermitService permits,
                           RedissonClient redisson, JdbcTemplate jdbc,
                           @Value("${grabmyseat.permit-required}") boolean permitRequired) {
         this.capacity = capacity;
         this.seatHolder = seatHolder;
-        this.admission = admission;
+        this.permits = permits;
         this.redisson = redisson;
         this.jdbc = jdbc;
         this.permitRequired = permitRequired;
@@ -56,7 +56,7 @@ public class BookingService {
         }
 
         long eventId = request.eventId();
-        checkPermit(eventId, permit);
+        checkPermit(userId, eventId, permit);
         String requestId = request.requestId().toString();
         if (capacity.reserve(eventId, requestId, seatIds.size()) == -1) {
             throw new ApiException(HttpStatus.CONFLICT, "Sold out.");
@@ -106,14 +106,16 @@ public class BookingService {
         return new BookingView(id, rows.get(0).status(), rows.get(0).seatCount(), seatIds);
     }
 
-    private void checkPermit(long eventId, String permit) {
+    private void checkPermit(long userId, long eventId, String permit) {
         if (!permitRequired) {
             return;
         }
         if (permit == null || permit.isBlank()) {
             throw new ApiException(HttpStatus.FORBIDDEN, "A permit from the waiting room is required.");
         }
-        if (!admission.valid(eventId, permit)) {
+        try {
+            permits.verify(permit, userId, eventId);
+        } catch (IllegalArgumentException e) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Invalid permit.");
         }
     }

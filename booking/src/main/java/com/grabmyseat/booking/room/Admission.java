@@ -1,8 +1,8 @@
 package com.grabmyseat.booking.room;
 
 import com.grabmyseat.booking.capacity.CapacityGate;
+import java.time.Duration;
 import java.util.List;
-import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.redisson.api.RLock;
 import org.redisson.api.RScoredSortedSet;
@@ -15,14 +15,18 @@ import org.springframework.stereotype.Component;
 @Component
 public class Admission {
 
+    private static final Duration PERMIT_TTL = Duration.ofMinutes(10);
+
     private final RedissonClient redisson;
     private final JdbcTemplate jdbc;
     private final CapacityGate capacity;
+    private final PermitService permits;
 
-    public Admission(RedissonClient redisson, JdbcTemplate jdbc, CapacityGate capacity) {
+    public Admission(RedissonClient redisson, JdbcTemplate jdbc, CapacityGate capacity, PermitService permits) {
         this.redisson = redisson;
         this.jdbc = jdbc;
         this.capacity = capacity;
+        this.permits = permits;
     }
 
     public Integer position(long eventId, long userId) {
@@ -51,14 +55,10 @@ public class Admission {
         if (left <= 0) return;
         int batch = (int) Math.min(100, left * 2);
         for (String userId : room(eventId).pollFirst(batch)) {
-            String permit = UUID.randomUUID().toString();
-            redisson.getBucket(permitKey(eventId, Long.parseLong(userId)), StringCodec.INSTANCE).set(permit);
-            redisson.getSet("permits:{" + eventId + "}", StringCodec.INSTANCE).add(permit);
+            long id = Long.parseLong(userId);
+            String permit = permits.issue(id, eventId, PERMIT_TTL);
+            redisson.getBucket(permitKey(eventId, id), StringCodec.INSTANCE).set(permit);
         }
-    }
-
-    public boolean valid(long eventId, String permit) {
-        return redisson.getSet("permits:{" + eventId + "}", StringCodec.INSTANCE).contains(permit);
     }
 
     public String storedPermit(long eventId, long userId) {
