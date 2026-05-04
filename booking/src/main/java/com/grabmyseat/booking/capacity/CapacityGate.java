@@ -25,15 +25,15 @@ public class CapacityGate {
         this.releaseSha = script.scriptLoad(read("lua/release.lua"));
     }
 
-    public long reserve(long eventId, String requestId, int qty) {
+    public long reserve(long eventId, String requestId, int qty, String permitId) {
         Long r = script.evalSha(RScript.Mode.READ_WRITE, reserveSha, RScript.ReturnType.INTEGER,
-                keys(eventId), requestId, String.valueOf(qty));
+                keys(eventId), requestId, String.valueOf(qty), permitId);
         return r;
     }
 
-    public void release(long eventId, String requestId) {
+    public void release(long eventId, String requestId, String permitId) {
         script.evalSha(RScript.Mode.READ_WRITE, releaseSha, RScript.ReturnType.INTEGER,
-                keys(eventId), requestId);
+                keys(eventId), requestId, permitId);
     }
 
     public long remaining(long eventId) {
@@ -51,7 +51,7 @@ public class CapacityGate {
 
     private static List<Object> keys(long eventId) {
         String tag = "{" + eventId + "}";
-        return List.of("cap:" + tag, "resv:" + tag);
+        return List.of("cap:" + tag, "resv:" + tag, "used:" + tag);
     }
 
     private static String read(String path) {

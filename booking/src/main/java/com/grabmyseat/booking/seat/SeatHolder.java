@@ -17,7 +17,7 @@ public class SeatHolder {
     }
 
     @Transactional
-    public UUID holdSeats(long eventId, List<Long> seatIds, long userId, UUID requestId) {
+    public UUID holdSeats(long eventId, List<Long> seatIds, long userId, UUID requestId, String permitId) {
         UUID bookingId = UUID.randomUUID();
         int held = jdbc.update("""
                 UPDATE seats
@@ -30,10 +30,10 @@ public class SeatHolder {
             throw new SeatTakenException();
         }
         jdbc.update("""
-                INSERT INTO bookings (id, user_id, event_id, request_id, seat_count, status)
-                VALUES (:id, :user, :event, :request, :count, 'PENDING')
+                INSERT INTO bookings (id, user_id, event_id, request_id, permit_id, seat_count, status)
+                VALUES (:id, :user, :event, :request, :permit, :count, 'PENDING')
                 """, Map.of("id", bookingId, "user", userId, "event", eventId, "request", requestId,
-                "count", seatIds.size()));
+                "permit", permitId, "count", seatIds.size()));
         return bookingId;
     }
 }

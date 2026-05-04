@@ -41,7 +41,7 @@ public class BookingService {
         this.permitRequired = permitRequired;
     }
 
-    public UUID book(long userId, BookingRequest request, String permit) {
+    public UUID book(long userId, BookingRequest request, String permitToken) {
         List<Long> seatIds = request.seatIds();
         if (request.requestId() == null || seatIds == null || seatIds.isEmpty() || seatIds.size() > 4) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Pick between 1 and 4 seats.");
@@ -56,10 +56,15 @@ public class BookingService {
         }
 
         long eventId = request.eventId();
-        checkPermit(userId, eventId, permit);
         String requestId = request.requestId().toString();
-        if (capacity.reserve(eventId, requestId, seatIds.size()) == -1) {
+        String permitId = permitId(userId, request, permitToken);
+
+        long reserved = capacity.reserve(eventId, requestId, seatIds.size(), permitId);
+        if (reserved == -1) {
             throw new ApiException(HttpStatus.CONFLICT, "Sold out.");
+        }
+        if (reserved == -2) {
+            throw new ApiException(HttpStatus.CONFLICT, "This permit was already used.");
         }
         // sorted so two group bookings never wait on each other in opposite order
         RLock[] locks = seatIds.stream()
@@ -75,19 +80,19 @@ public class BookingService {
             locked = false;
         }
         if (!locked) {
-            capacity.release(eventId, requestId);
+            capacity.release(eventId, requestId, permitId);
             throw new ApiException(HttpStatus.CONFLICT, "Those seats are being booked right now. Pick others.");
         }
 
         try {
-            return seatHolder.holdSeats(eventId, seatIds, userId, request.requestId());
+            return seatHolder.holdSeats(eventId, seatIds, userId, request.requestId(), permitId);
         } catch (SeatTakenException e) {
             // a double tap waits on the lock, then finds its own seats HELD; releasing would undo the first tap
             UUID done = findExisting(userId, request.requestId());
             if (done != null) {
                 return done;
             }
-            capacity.release(eventId, requestId);
+            capacity.release(eventId, requestId, permitId);
             throw e;
         } catch (DuplicateKeyException e) {
             return findExisting(userId, request.requestId());
@@ -106,15 +111,15 @@ public class BookingService {
         return new BookingView(id, rows.get(0).status(), rows.get(0).seatCount(), seatIds);
     }
 
-    private void checkPermit(long userId, long eventId, String permit) {
+    private String permitId(long userId, BookingRequest request, String token) {
         if (!permitRequired) {
-            return;
+            return "nopermit:" + request.requestId();
         }
-        if (permit == null || permit.isBlank()) {
+        if (token == null || token.isBlank()) {
             throw new ApiException(HttpStatus.FORBIDDEN, "A permit from the waiting room is required.");
         }
         try {
-            permits.verify(permit, userId, eventId);
+            return permits.verify(token, userId, request.eventId()).permitId();
         } catch (IllegalArgumentException e) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Invalid permit.");
         }
