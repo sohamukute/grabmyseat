@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { api, loggedIn, login } from './api.js'
+import { api, loggedIn, login, stream } from './api.js'
 import './style.css'
 
 const EVENT = 1
@@ -92,12 +92,14 @@ function Waiting({ onPermit, onLoginAgain }) {
   const [error, setError] = useState('')
 
   useEffect(() => {
+    const ctl = new AbortController()
     let stopped = false
     let timer
 
     const admit = (p) => {
       if (stopped) return
       stopped = true
+      ctl.abort()
       clearInterval(timer)
       setPermit(p)
     }
@@ -109,17 +111,30 @@ function Waiting({ onPermit, onLoginAgain }) {
       setPosition(r.data.position)
       if (r.data.permit) return admit(r.data.permit)
 
+      try {
+        await stream(`/events/${EVENT}/waiting-room/stream`, (event, data) => {
+          if (event === 'position') setPosition(Number(data))
+          if (event === 'admitted') admit(data)
+          if (event === 'sold_out') {
+            stopped = true
+            ctl.abort()
+            setError('Sold out. Every seat is taken.')
+          }
+        }, ctl.signal)
+      } catch {
+        // stream dropped, fall back to polling below
+      }
+      if (stopped) return
       timer = setInterval(async () => {
-        const p = await api(`/events/${EVENT}/waiting-room/position`)
-        if (!p.ok) return
-        setPosition(p.data.position)
-        if (p.data.permit) admit(p.data.permit)
-      }, 2000)
+        const p = await api(`/events/${EVENT}/waiting-room/permit`)
+        if (p.ok && p.data?.permit) admit(p.data.permit)
+      }, 10000)
     }
     run()
 
     return () => {
       stopped = true
+      ctl.abort()
       clearInterval(timer)
     }
   }, [])

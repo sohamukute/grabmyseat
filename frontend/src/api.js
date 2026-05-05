@@ -20,3 +20,31 @@ export async function api(path, { method = 'GET', body, headers = {} } = {}) {
     return { ok: false, status: 0, data: null }
   }
 }
+
+// EventSource cannot send the Authorization header, so read the stream by hand
+export async function stream(path, onEvent, signal) {
+  const res = await fetch('/api' + path, { headers: { Authorization: auth, Accept: 'text/event-stream' }, signal })
+  if (!res.ok) throw new Error('stream failed ' + res.status)
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buf = ''
+  let event = 'message'
+  let data = []
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) return
+    buf += value
+    const lines = buf.split(/\r?\n/)
+    buf = lines.pop()
+    for (const line of lines) {
+      if (line === '') {
+        if (data.length) onEvent(event, data.join('\n'))
+        event = 'message'
+        data = []
+      } else if (line.startsWith('event:')) {
+        event = line.slice(6).trim()
+      } else if (line.startsWith('data:')) {
+        data.push(line.slice(5).replace(/^ /, ''))
+      }
+    }
+  }
+}

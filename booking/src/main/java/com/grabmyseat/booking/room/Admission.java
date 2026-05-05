@@ -21,12 +21,15 @@ public class Admission {
     private final JdbcTemplate jdbc;
     private final CapacityGate capacity;
     private final PermitService permits;
+    private final Connections connections;
 
-    public Admission(RedissonClient redisson, JdbcTemplate jdbc, CapacityGate capacity, PermitService permits) {
+    public Admission(RedissonClient redisson, JdbcTemplate jdbc, CapacityGate capacity,
+                     PermitService permits, Connections connections) {
         this.redisson = redisson;
         this.jdbc = jdbc;
         this.capacity = capacity;
         this.permits = permits;
+        this.connections = connections;
     }
 
     public Integer position(long eventId, long userId) {
@@ -38,6 +41,7 @@ public class Admission {
     public void tick() {
         for (long eventId : jdbc.queryForList("SELECT id FROM events", Long.class)) {
             admit(eventId);
+            pushPositions(eventId);
         }
     }
 
@@ -58,6 +62,17 @@ public class Admission {
             long id = Long.parseLong(userId);
             String permit = permits.issue(id, eventId, PERMIT_TTL);
             redisson.getBucket(permitKey(eventId, id), StringCodec.INSTANCE).set(permit);
+            connections.send(eventId, id, "admitted", permit);
+        }
+    }
+
+    // one ZRANK per connected user per tick, O(connected) per instance. Past a few thousand waiting,
+    // push rank at join minus an admitted:{eventId} counter instead
+    private void pushPositions(long eventId) {
+        RScoredSortedSet<String> room = room(eventId);
+        for (long userId : connections.users(eventId)) {
+            Integer rank = room.rank(String.valueOf(userId));
+            if (rank != null) connections.send(eventId, userId, "position", String.valueOf(rank + 1));
         }
     }
 

@@ -1,5 +1,6 @@
 package com.grabmyseat.booking.user;
 
+import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -23,7 +24,12 @@ public class SecurityConfig {
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .httpBasic(Customizer.withDefaults())
                 .authorizeHttpRequests(auth -> auth
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
+                        // only the event list and seat map are public, the waiting room stream needs a user
                         .requestMatchers(HttpMethod.GET, "/health", "/api/events", "/api/events/*/seats").permitAll()
+                        .requestMatchers("/api/**").authenticated()
+                        .requestMatchers("/", "/index.html", "/assets/**",
+                                "/*.svg", "/*.jpg", "/*.png", "/*.webp").permitAll()
                         .anyRequest().authenticated());
         return http.build();
     }
