@@ -54,8 +54,14 @@ public class WaitingRoomController {
         long userId = users.idOf(principal);
         SseEmitter emitter = new SseEmitter(Duration.ofMinutes(30).toMillis());
         connections.add(eventId, userId, emitter);
-        Integer position = admission.position(eventId, userId);
-        if (position != null) connections.send(eventId, userId, "position", String.valueOf(position));
+        // admitted while disconnected? hand the permit over now
+        String permit = admission.storedPermit(eventId, userId);
+        if (permit != null) {
+            connections.send(eventId, userId, "admitted", permit);
+        } else {
+            Integer position = admission.position(eventId, userId);
+            if (position != null) connections.send(eventId, userId, "position", String.valueOf(position));
+        }
         // nginx buffers responses by default, which would hold SSE events back
         return ResponseEntity.ok().header("X-Accel-Buffering", "no").body(emitter);
     }
