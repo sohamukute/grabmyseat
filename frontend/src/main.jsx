@@ -260,7 +260,7 @@ function Status({ id }) {
     <div className="panel">
       <p className="panel-kicker">Booking {id}</p>
       <h1 className="panel-title">{booking ? booking.status : 'Checking...'}</h1>
-      {booking?.status === 'PENDING' && <p>Your seats are held.</p>}
+      {booking?.status === 'CONFIRMED' && <p>Your seats are yours. See you at the show.</p>}
     </div>
   )
 }

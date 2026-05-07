@@ -15,3 +15,5 @@ grabmyseat:
   permit-secret: ${PERMIT_SECRET:dev-only-change-me-0123456789abcdef}
   seed-password: ${SEED_PASSWORD:pass}
   permit-required: ${PERMIT_REQUIRED:true}
+  wallet-url: ${WALLET_URL:http://localhost:8090}
+  seat-price-paise: 50000

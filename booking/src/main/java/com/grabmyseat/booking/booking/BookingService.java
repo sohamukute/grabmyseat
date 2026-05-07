@@ -21,7 +21,7 @@ public class BookingService {
 
     public record BookingRequest(long eventId, List<Long> seatIds, UUID requestId) {}
 
-    public record BookingView(UUID id, String status, int seatCount, List<Long> seatIds) {}
+    public record BookingView(UUID id, String status, int seatCount, long amountPaise, List<Long> seatIds) {}
 
     private final CapacityGate capacity;
     private final SeatHolder seatHolder;
@@ -29,16 +29,19 @@ public class BookingService {
     private final RedissonClient redisson;
     private final JdbcTemplate jdbc;
     private final boolean permitRequired;
+    private final long seatPricePaise;
 
     public BookingService(CapacityGate capacity, SeatHolder seatHolder, PermitService permits,
                           RedissonClient redisson, JdbcTemplate jdbc,
-                          @Value("${grabmyseat.permit-required}") boolean permitRequired) {
+                          @Value("${grabmyseat.permit-required}") boolean permitRequired,
+                          @Value("${grabmyseat.seat-price-paise}") long seatPricePaise) {
         this.capacity = capacity;
         this.seatHolder = seatHolder;
         this.permits = permits;
         this.redisson = redisson;
         this.jdbc = jdbc;
         this.permitRequired = permitRequired;
+        this.seatPricePaise = seatPricePaise;
     }
 
     public UUID book(long userId, BookingRequest request, String permitToken) {
@@ -58,6 +61,7 @@ public class BookingService {
         long eventId = request.eventId();
         String requestId = request.requestId().toString();
         String permitId = permitId(userId, request, permitToken);
+        long amountPaise = seatIds.size() * seatPricePaise;
 
         long reserved = capacity.reserve(eventId, requestId, seatIds.size(), permitId);
         if (reserved == -1) {
@@ -85,13 +89,16 @@ public class BookingService {
         }
 
         try {
-            return seatHolder.holdSeats(eventId, seatIds, userId, request.requestId(), permitId);
+            return seatHolder.holdSeats(eventId, seatIds, userId, request.requestId(), permitId, amountPaise);
         } catch (SeatTakenException e) {
             // a double tap waits on the lock, then finds its own seats HELD; releasing would undo the first tap
             UUID done = findExisting(userId, request.requestId());
             if (done != null) {
                 return done;
             }
+            capacity.release(eventId, requestId, permitId);
+            throw e;
+        } catch (ApiException e) {
             capacity.release(eventId, requestId, permitId);
             throw e;
         } catch (DuplicateKeyException e) {
@@ -102,13 +109,14 @@ public class BookingService {
     }
 
     public BookingView find(UUID id, long userId) {
-        List<BookingView> rows = jdbc.query("SELECT status, seat_count FROM bookings WHERE id = ? AND user_id = ?",
-                (rs, n) -> new BookingView(id, rs.getString(1), rs.getInt(2), null), id, userId);
+        List<BookingView> rows = jdbc.query("SELECT status, seat_count, amount_paise FROM bookings WHERE id = ? AND user_id = ?",
+                (rs, n) -> new BookingView(id, rs.getString(1), rs.getInt(2), rs.getLong(3), null), id, userId);
         if (rows.isEmpty()) {
             throw new ApiException(HttpStatus.NOT_FOUND, "Booking not found.");
         }
         List<Long> seatIds = jdbc.queryForList("SELECT id FROM seats WHERE booking_id = ? ORDER BY id", Long.class, id);
-        return new BookingView(id, rows.get(0).status(), rows.get(0).seatCount(), seatIds);
+        BookingView b = rows.get(0);
+        return new BookingView(id, b.status(), b.seatCount(), b.amountPaise(), seatIds);
     }
 
     private String permitId(long userId, BookingRequest request, String token) {

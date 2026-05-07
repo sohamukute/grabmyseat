@@ -6,6 +6,7 @@ services:
       POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:-gms}
       POSTGRES_DB: booking
     ports: ["5432:5432"]
+    volumes: ["./initdb:/docker-entrypoint-initdb.d:ro"]
   nginx:
     image: nginx:1.27
     ports: ["8000:80"]
