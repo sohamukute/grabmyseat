@@ -1,11 +1,9 @@
 package com.grabmyseat.booking.seat;
 
+import com.grabmyseat.booking.saga.SagaService;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import com.grabmyseat.booking.booking.ApiException;
-import com.grabmyseat.booking.booking.WalletClient;
-import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,11 +12,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class SeatHolder {
 
     private final NamedParameterJdbcTemplate jdbc;
-    private final WalletClient wallet;
+    private final SagaService sagas;
 
-    public SeatHolder(NamedParameterJdbcTemplate jdbc, WalletClient wallet) {
+    public SeatHolder(NamedParameterJdbcTemplate jdbc, SagaService sagas) {
         this.jdbc = jdbc;
-        this.wallet = wallet;
+        this.sagas = sagas;
     }
 
     @Transactional
@@ -40,13 +38,7 @@ public class SeatHolder {
                 VALUES (:id, :user, :event, :request, :permit, :count, :amount, 'PENDING')
                 """, Map.of("id", bookingId, "user", userId, "event", eventId, "request", requestId,
                 "permit", permitId, "count", seatIds.size(), "amount", amountPaise));
-
-        if (!"DEBITED".equals(wallet.debit(userId, amountPaise))) {
-            throw new ApiException(HttpStatus.PAYMENT_REQUIRED, "Not enough money in your wallet.");
-        }
-        jdbc.update("UPDATE seats SET status = 'SOLD', held_until = NULL WHERE booking_id = :booking",
-                Map.of("booking", bookingId));
-        jdbc.update("UPDATE bookings SET status = 'CONFIRMED' WHERE id = :booking", Map.of("booking", bookingId));
+        sagas.start(bookingId, userId, amountPaise);
         return bookingId;
     }
 }

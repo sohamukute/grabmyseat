@@ -1,4 +1,4 @@
-package com.grabmyseat.booking.booking;
+package com.grabmyseat.booking.saga;
 
 import java.time.Duration;
 import org.springframework.beans.factory.annotation.Value;

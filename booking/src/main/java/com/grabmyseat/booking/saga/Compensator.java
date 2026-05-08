@@ -1,0 +1,44 @@
+package com.grabmyseat.booking.saga;
+
+import com.grabmyseat.booking.capacity.CapacityGate;
+import java.util.UUID;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+
+@Component
+public class Compensator {
+
+    record Target(UUID bookingId, SagaState state, long eventId, String requestId, String permitId) {}
+
+    private final JdbcTemplate jdbc;
+    private final CapacityGate capacity;
+    private final SagaService saga;
+
+    public Compensator(JdbcTemplate jdbc, CapacityGate capacity, SagaService saga) {
+        this.jdbc = jdbc;
+        this.capacity = capacity;
+        this.saga = saga;
+    }
+
+    public void compensate(UUID sagaId) {
+        Target t = jdbc.queryForObject("""
+                SELECT s.booking_id, s.state, b.event_id, b.request_id, b.permit_id
+                FROM saga_instance s JOIN bookings b ON b.id = s.booking_id
+                WHERE s.id = ?
+                """, (rs, i) -> new Target(
+                        rs.getObject("booking_id", UUID.class),
+                        SagaState.valueOf(rs.getString("state")),
+                        rs.getLong("event_id"),
+                        rs.getString("request_id"),
+                        rs.getString("permit_id")), sagaId);
+        if (t.state() != SagaState.COMPENSATING) return;
+
+        jdbc.update("""
+                UPDATE seats SET status = 'AVAILABLE', booking_id = NULL, held_until = NULL
+                WHERE booking_id = ? AND status = 'HELD'
+                """, t.bookingId());
+        jdbc.update("UPDATE bookings SET status = 'CANCELLED' WHERE id = ?", t.bookingId());
+        capacity.release(t.eventId(), t.requestId(), t.permitId());
+        saga.transition(sagaId, SagaState.COMPENSATING, SagaState.COMPENSATED);
+    }
+}

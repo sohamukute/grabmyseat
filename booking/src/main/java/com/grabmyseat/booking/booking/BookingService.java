@@ -2,6 +2,7 @@ package com.grabmyseat.booking.booking;
 
 import com.grabmyseat.booking.capacity.CapacityGate;
 import com.grabmyseat.booking.room.PermitService;
+import com.grabmyseat.booking.saga.SagaRunner;
 import com.grabmyseat.booking.seat.SeatHolder;
 import com.grabmyseat.booking.seat.SeatTakenException;
 import java.util.HashSet;
@@ -21,22 +22,25 @@ public class BookingService {
 
     public record BookingRequest(long eventId, List<Long> seatIds, UUID requestId) {}
 
-    public record BookingView(UUID id, String status, int seatCount, long amountPaise, List<Long> seatIds) {}
+    public record BookingView(UUID id, String status, int seatCount, long amountPaise,
+                              List<Long> seatIds, String sagaState) {}
 
     private final CapacityGate capacity;
     private final SeatHolder seatHolder;
+    private final SagaRunner sagas;
     private final PermitService permits;
     private final RedissonClient redisson;
     private final JdbcTemplate jdbc;
     private final boolean permitRequired;
     private final long seatPricePaise;
 
-    public BookingService(CapacityGate capacity, SeatHolder seatHolder, PermitService permits,
+    public BookingService(CapacityGate capacity, SeatHolder seatHolder, SagaRunner sagas, PermitService permits,
                           RedissonClient redisson, JdbcTemplate jdbc,
                           @Value("${grabmyseat.permit-required}") boolean permitRequired,
                           @Value("${grabmyseat.seat-price-paise}") long seatPricePaise) {
         this.capacity = capacity;
         this.seatHolder = seatHolder;
+        this.sagas = sagas;
         this.permits = permits;
         this.redisson = redisson;
         this.jdbc = jdbc;
@@ -88,8 +92,9 @@ public class BookingService {
             throw new ApiException(HttpStatus.CONFLICT, "Those seats are being booked right now. Pick others.");
         }
 
+        UUID bookingId;
         try {
-            return seatHolder.holdSeats(eventId, seatIds, userId, request.requestId(), permitId, amountPaise);
+            bookingId = seatHolder.holdSeats(eventId, seatIds, userId, request.requestId(), permitId, amountPaise);
         } catch (SeatTakenException e) {
             // a double tap waits on the lock, then finds its own seats HELD; releasing would undo the first tap
             UUID done = findExisting(userId, request.requestId());
@@ -98,25 +103,28 @@ public class BookingService {
             }
             capacity.release(eventId, requestId, permitId);
             throw e;
-        } catch (ApiException e) {
-            capacity.release(eventId, requestId, permitId);
-            throw e;
         } catch (DuplicateKeyException e) {
             return findExisting(userId, request.requestId());
         } finally {
             allSeats.unlock();
         }
+        sagas.run(bookingId);
+        return bookingId;
     }
 
     public BookingView find(UUID id, long userId) {
-        List<BookingView> rows = jdbc.query("SELECT status, seat_count, amount_paise FROM bookings WHERE id = ? AND user_id = ?",
-                (rs, n) -> new BookingView(id, rs.getString(1), rs.getInt(2), rs.getLong(3), null), id, userId);
+        List<BookingView> rows = jdbc.query("""
+                SELECT b.status, b.seat_count, b.amount_paise, si.state
+                FROM bookings b LEFT JOIN saga_instance si ON si.booking_id = b.id
+                WHERE b.id = ? AND b.user_id = ?
+                """, (rs, n) -> new BookingView(id, rs.getString(1), rs.getInt(2), rs.getLong(3), null, rs.getString(4)),
+                id, userId);
         if (rows.isEmpty()) {
             throw new ApiException(HttpStatus.NOT_FOUND, "Booking not found.");
         }
-        List<Long> seatIds = jdbc.queryForList("SELECT id FROM seats WHERE booking_id = ? ORDER BY id", Long.class, id);
         BookingView b = rows.get(0);
-        return new BookingView(id, b.status(), b.seatCount(), b.amountPaise(), seatIds);
+        List<Long> seatIds = jdbc.queryForList("SELECT id FROM seats WHERE booking_id = ? ORDER BY id", Long.class, id);
+        return new BookingView(b.id(), b.status(), b.seatCount(), b.amountPaise(), seatIds, b.sagaState());
     }
 
     private String permitId(long userId, BookingRequest request, String token) {
