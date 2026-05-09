@@ -1,6 +1,7 @@
 package com.grabmyseat.booking.saga;
 
 import java.time.Duration;
+import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -23,9 +24,10 @@ public class WalletClient {
     }
 
     // DEBITED or INSUFFICIENT
-    public String debit(long userId, long amountPaise) {
+    public String debit(UUID sagaId, long userId, long amountPaise) {
         Reply reply = rest.post()
                 .uri("/wallets/{userId}/debits", userId)
+                .header("Idempotency-Key", sagaId + ":debit")
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(new AmountBody(amountPaise))
                 .retrieve()

@@ -1,12 +1,16 @@
 package com.grabmyseat.wallet;
 
+import java.util.List;
+
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.grabmyseat.wallet.WalletService.LedgerRow;
 import com.grabmyseat.wallet.WalletService.WalletResult;
 
 import jakarta.validation.Valid;
@@ -30,13 +34,20 @@ public class WalletController {
     }
 
     @PostMapping("/wallets/{userId}/debits")
-    public ResponseEntity<WalletResult> debit(@PathVariable long userId, @Valid @RequestBody AmountRequest body) {
-        WalletResult result = wallets.debit(userId, body.amountPaise());
+    public ResponseEntity<WalletResult> debit(@PathVariable long userId,
+                                              @RequestHeader("Idempotency-Key") String key,
+                                              @Valid @RequestBody AmountRequest body) {
+        WalletResult result = wallets.debit(userId, body.amountPaise(), key);
         return ResponseEntity.status(result.status().equals("INSUFFICIENT") ? 402 : 200).body(result);
     }
 
     @GetMapping("/wallets/{userId}")
     public BalanceResponse balance(@PathVariable long userId) {
         return new BalanceResponse(userId, wallets.balance(userId));
+    }
+
+    @GetMapping("/wallets/{userId}/ledger")
+    public List<LedgerRow> ledger(@PathVariable long userId) {
+        return wallets.ledger(userId);
     }
 }

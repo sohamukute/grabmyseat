@@ -36,10 +36,11 @@ public class SagaRunner {
 
         String result;
         try {
-            result = wallet.debit(s.userId(), s.amountPaise());
+            result = wallet.debit(s.id(), s.userId(), s.amountPaise());
         } catch (RestClientException e) {
+            // same key on the retry, so the wallet takes the money at most once
             try {
-                result = wallet.debit(s.userId(), s.amountPaise());
+                result = wallet.debit(s.id(), s.userId(), s.amountPaise());
             } catch (RestClientException again) {
                 log.warn("debit for saga {} failed twice, it stays DEBIT_PENDING: {}", s.id(), again.getMessage());
                 return;
