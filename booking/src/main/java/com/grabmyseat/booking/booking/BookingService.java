@@ -2,7 +2,6 @@ package com.grabmyseat.booking.booking;
 
 import com.grabmyseat.booking.capacity.CapacityGate;
 import com.grabmyseat.booking.room.PermitService;
-import com.grabmyseat.booking.saga.SagaRunner;
 import com.grabmyseat.booking.seat.SeatHolder;
 import com.grabmyseat.booking.seat.SeatTakenException;
 import java.util.HashSet;
@@ -27,20 +26,18 @@ public class BookingService {
 
     private final CapacityGate capacity;
     private final SeatHolder seatHolder;
-    private final SagaRunner sagas;
     private final PermitService permits;
     private final RedissonClient redisson;
     private final JdbcTemplate jdbc;
     private final boolean permitRequired;
     private final long seatPricePaise;
 
-    public BookingService(CapacityGate capacity, SeatHolder seatHolder, SagaRunner sagas, PermitService permits,
+    public BookingService(CapacityGate capacity, SeatHolder seatHolder, PermitService permits,
                           RedissonClient redisson, JdbcTemplate jdbc,
                           @Value("${grabmyseat.permit-required}") boolean permitRequired,
                           @Value("${grabmyseat.seat-price-paise}") long seatPricePaise) {
         this.capacity = capacity;
         this.seatHolder = seatHolder;
-        this.sagas = sagas;
         this.permits = permits;
         this.redisson = redisson;
         this.jdbc = jdbc;
@@ -92,9 +89,8 @@ public class BookingService {
             throw new ApiException(HttpStatus.CONFLICT, "Those seats are being booked right now. Pick others.");
         }
 
-        UUID bookingId;
         try {
-            bookingId = seatHolder.holdSeats(eventId, seatIds, userId, request.requestId(), permitId, amountPaise);
+            return seatHolder.holdSeats(eventId, seatIds, userId, request.requestId(), permitId, amountPaise);
         } catch (SeatTakenException e) {
             // a double tap waits on the lock, then finds its own seats HELD; releasing would undo the first tap
             UUID done = findExisting(userId, request.requestId());
@@ -108,8 +104,6 @@ public class BookingService {
         } finally {
             allSeats.unlock();
         }
-        sagas.run(bookingId);
-        return bookingId;
     }
 
     public BookingView find(UUID id, long userId) {

@@ -39,6 +39,7 @@ public class Compensator {
                 """, t.bookingId());
         jdbc.update("UPDATE bookings SET status = 'CANCELLED' WHERE id = ?", t.bookingId());
         capacity.release(t.eventId(), t.requestId(), t.permitId());
-        saga.transition(sagaId, SagaState.COMPENSATING, SagaState.COMPENSATED);
+        saga.transition(sagaId, SagaState.COMPENSATING, SagaState.COMPENSATED,
+                "SAGA_COMPENSATED", "{\"bookingId\":\"" + t.bookingId() + "\"}");
     }
 }

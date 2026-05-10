@@ -16,30 +16,39 @@ public class SagaService {
         this.jdbc = jdbc;
     }
 
-    // joins the caller's transaction, so the hold and the saga commit together
+    // joins the caller's transaction, so the hold, the saga and the outbox row commit together
     @Transactional
     public void start(UUID bookingId, long userId, long amountPaise) {
+        UUID sagaId = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO saga_instance (id, booking_id, user_id, amount_paise, state)
                 VALUES (?, ?, ?, ?, 'STARTED')
-                """, UUID.randomUUID(), bookingId, userId, amountPaise);
+                """, sagaId, bookingId, userId, amountPaise);
+        insertOutbox(sagaId, "SAGA_STARTED",
+                "{\"bookingId\":\"" + bookingId + "\",\"userId\":" + userId + ",\"amountPaise\":" + amountPaise + "}");
     }
 
     @Transactional
-    public void transition(UUID sagaId, SagaState from, SagaState to) {
+    public void transition(UUID sagaId, SagaState from, SagaState to, String eventType, String payloadJson) {
         if (!from.canMoveTo(to)) throw new IllegalStateException(from + " cannot move to " + to);
         jdbc.update("UPDATE saga_instance SET state = ?, updated_at = now() WHERE id = ?", to.name(), sagaId);
+        insertOutbox(sagaId, eventType, payloadJson);
     }
 
-    Saga findByBooking(UUID bookingId) {
+    void insertOutbox(UUID sagaId, String eventType, String payloadJson) {
+        jdbc.update("INSERT INTO saga_outbox (saga_id, event_type, payload) VALUES (?, ?, CAST(? AS jsonb))",
+                sagaId, eventType, payloadJson);
+    }
+
+    Saga find(UUID sagaId) {
         return jdbc.queryForObject("""
                 SELECT id, booking_id, user_id, amount_paise, state
-                FROM saga_instance WHERE booking_id = ?
+                FROM saga_instance WHERE id = ?
                 """, (rs, i) -> new Saga(
                         rs.getObject("id", UUID.class),
                         rs.getObject("booking_id", UUID.class),
                         rs.getLong("user_id"),
                         rs.getLong("amount_paise"),
-                        SagaState.valueOf(rs.getString("state"))), bookingId);
+                        SagaState.valueOf(rs.getString("state"))), sagaId);
     }
 }

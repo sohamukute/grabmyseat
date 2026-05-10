@@ -5,7 +5,12 @@ spring:
     name: booking
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/booking}
-    username: ${DB_OWNER:gms}
+    username: app_user
+    password: ${APP_DB_PASSWORD:app}
+    hikari:
+      maximum-pool-size: 30
+  flyway:
+    user: ${DB_OWNER:gms}
     password: ${DB_OWNER_PASSWORD:gms}
   data:
     redis:
