@@ -8,7 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class SagaService {
 
-    record Saga(UUID id, UUID bookingId, long userId, long amountPaise, SagaState state) {}
+    record Saga(UUID id, UUID bookingId, long userId, long amountPaise, SagaState state, int version) {}
 
     private final JdbcTemplate jdbc;
 
@@ -29,9 +29,15 @@ public class SagaService {
     }
 
     @Transactional
-    public void transition(UUID sagaId, SagaState from, SagaState to, String eventType, String payloadJson) {
+    public void transition(UUID sagaId, SagaState from, SagaState to, int expectedVersion,
+                           String eventType, String payloadJson) {
         if (!from.canMoveTo(to)) throw new IllegalStateException(from + " cannot move to " + to);
-        jdbc.update("UPDATE saga_instance SET state = ?, updated_at = now() WHERE id = ?", to.name(), sagaId);
+        int moved = jdbc.update("""
+                UPDATE saga_instance
+                SET state = ?, version = version + 1, updated_at = now()
+                WHERE id = ? AND state = ? AND version = ?
+                """, to.name(), sagaId, from.name(), expectedVersion);
+        if (moved == 0) throw new SagaMovedOnException(sagaId);
         insertOutbox(sagaId, eventType, payloadJson);
     }
 
@@ -42,13 +48,14 @@ public class SagaService {
 
     Saga find(UUID sagaId) {
         return jdbc.queryForObject("""
-                SELECT id, booking_id, user_id, amount_paise, state
+                SELECT id, booking_id, user_id, amount_paise, state, version
                 FROM saga_instance WHERE id = ?
                 """, (rs, i) -> new Saga(
                         rs.getObject("id", UUID.class),
                         rs.getObject("booking_id", UUID.class),
                         rs.getLong("user_id"),
                         rs.getLong("amount_paise"),
-                        SagaState.valueOf(rs.getString("state"))), sagaId);
+                        SagaState.valueOf(rs.getString("state")),
+                        rs.getInt("version")), sagaId);
     }
 }

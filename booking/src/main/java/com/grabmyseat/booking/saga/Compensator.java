@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class Compensator {
 
-    record Target(UUID bookingId, SagaState state, long eventId, String requestId, String permitId) {}
+    record Target(UUID bookingId, SagaState state, int version, long eventId, String requestId, String permitId) {}
 
     private final JdbcTemplate jdbc;
     private final CapacityGate capacity;
@@ -20,14 +20,16 @@ public class Compensator {
         this.saga = saga;
     }
 
+    // every step is safe to repeat, so two callers can both run it
     public void compensate(UUID sagaId) {
         Target t = jdbc.queryForObject("""
-                SELECT s.booking_id, s.state, b.event_id, b.request_id, b.permit_id
+                SELECT s.booking_id, s.state, s.version, b.event_id, b.request_id, b.permit_id
                 FROM saga_instance s JOIN bookings b ON b.id = s.booking_id
                 WHERE s.id = ?
                 """, (rs, i) -> new Target(
                         rs.getObject("booking_id", UUID.class),
                         SagaState.valueOf(rs.getString("state")),
+                        rs.getInt("version"),
                         rs.getLong("event_id"),
                         rs.getString("request_id"),
                         rs.getString("permit_id")), sagaId);
@@ -39,7 +41,7 @@ public class Compensator {
                 """, t.bookingId());
         jdbc.update("UPDATE bookings SET status = 'CANCELLED' WHERE id = ?", t.bookingId());
         capacity.release(t.eventId(), t.requestId(), t.permitId());
-        saga.transition(sagaId, SagaState.COMPENSATING, SagaState.COMPENSATED,
+        saga.transition(sagaId, SagaState.COMPENSATING, SagaState.COMPENSATED, t.version(),
                 "SAGA_COMPENSATED", "{\"bookingId\":\"" + t.bookingId() + "\"}");
     }
 }

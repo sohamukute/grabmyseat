@@ -2,6 +2,9 @@ package com.grabmyseat.booking.saga;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -19,14 +22,16 @@ public class OutboxDispatcher {
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
+    private final RedissonClient redisson;
     private final SagaService saga;
     private final WalletClient wallet;
     private final Compensator compensator;
 
-    public OutboxDispatcher(JdbcTemplate jdbc, TransactionTemplate tx, SagaService saga,
-                            WalletClient wallet, Compensator compensator) {
+    public OutboxDispatcher(JdbcTemplate jdbc, TransactionTemplate tx, RedissonClient redisson,
+                            SagaService saga, WalletClient wallet, Compensator compensator) {
         this.jdbc = jdbc;
         this.tx = tx;
+        this.redisson = redisson;
         this.saga = saga;
         this.wallet = wallet;
         this.compensator = compensator;
@@ -34,7 +39,19 @@ public class OutboxDispatcher {
 
     @Scheduled(fixedDelay = 500)
     public void tick() {
-        runBatch();
+        // one active dispatcher across instances keeps the outbox in order
+        RLock lock = redisson.getLock("saga:dispatcher");
+        try {
+            if (!lock.tryLock(0, 30, TimeUnit.SECONDS)) return;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        try {
+            runBatch();
+        } finally {
+            if (lock.isHeldByCurrentThread()) lock.unlock();
+        }
     }
 
     private void runBatch() {
@@ -50,7 +67,11 @@ public class OutboxDispatcher {
                 """, (rs, i) -> new Row(rs.getLong("id"), rs.getObject("saga_id", UUID.class),
                         rs.getString("event_type")));
         for (Row row : rows) {
-            if (!handle(row)) return;
+            try {
+                if (!handle(row)) return;
+            } catch (SagaMovedOnException e) {
+                advance(row.id());
+            }
         }
     }
 
@@ -60,7 +81,7 @@ public class OutboxDispatcher {
         switch (row.eventType()) {
             case "SAGA_STARTED" -> inTx(row, () -> {
                 SagaService.Saga s = saga.find(id);
-                saga.transition(id, SagaState.STARTED, SagaState.DEBIT_PENDING, "DEBIT_REQUESTED",
+                saga.transition(id, SagaState.STARTED, SagaState.DEBIT_PENDING, s.version(), "DEBIT_REQUESTED",
                         "{\"amountPaise\":" + s.amountPaise() + ",\"key\":\"" + id + ":debit\"}");
             });
             case "DEBIT_REQUESTED" -> {
@@ -77,10 +98,10 @@ public class OutboxDispatcher {
                     return false;
                 }
                 if ("DEBITED".equals(result)) {
-                    inTx(row, () -> saga.transition(id, SagaState.DEBIT_PENDING, SagaState.DEBITED,
+                    inTx(row, () -> saga.transition(id, SagaState.DEBIT_PENDING, SagaState.DEBITED, s.version(),
                             "WALLET_DEBITED", "{\"key\":\"" + id + ":debit\"}"));
                 } else if ("INSUFFICIENT".equals(result)) {
-                    inTx(row, () -> saga.transition(id, SagaState.DEBIT_PENDING, SagaState.COMPENSATING,
+                    inTx(row, () -> saga.transition(id, SagaState.DEBIT_PENDING, SagaState.COMPENSATING, s.version(),
                             "COMPENSATION_STARTED", "{\"reason\":\"insufficient\"}"));
                 } else {
                     log.warn("unexpected wallet status {} for saga {}", result, id);
@@ -92,11 +113,15 @@ public class OutboxDispatcher {
                 jdbc.update("UPDATE seats SET status = 'SOLD', held_until = NULL WHERE booking_id = ? AND status = 'HELD'",
                         s.bookingId());
                 jdbc.update("UPDATE bookings SET status = 'CONFIRMED' WHERE id = ?", s.bookingId());
-                saga.transition(id, SagaState.DEBITED, SagaState.CONFIRMED, "SAGA_CONFIRMED",
+                saga.transition(id, SagaState.DEBITED, SagaState.CONFIRMED, s.version(), "SAGA_CONFIRMED",
                         "{\"bookingId\":\"" + s.bookingId() + "\"}");
             });
             case "COMPENSATION_STARTED" -> {
-                compensator.compensate(id);
+                try {
+                    compensator.compensate(id);
+                } catch (SagaMovedOnException e) {
+                    // someone else compensated it
+                }
                 advance(row.id());
             }
             default -> advance(row.id());
