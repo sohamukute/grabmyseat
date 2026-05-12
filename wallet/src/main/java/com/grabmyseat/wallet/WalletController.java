@@ -41,6 +41,13 @@ public class WalletController {
         return ResponseEntity.status(result.status().equals("INSUFFICIENT") ? 402 : 200).body(result);
     }
 
+    @PostMapping("/wallets/{userId}/refunds")
+    public WalletResult refund(@PathVariable long userId,
+                               @RequestHeader("Idempotency-Key") String key,
+                               @Valid @RequestBody AmountRequest body) {
+        return wallets.refund(userId, key);
+    }
+
     @GetMapping("/wallets/{userId}")
     public BalanceResponse balance(@PathVariable long userId) {
         return new BalanceResponse(userId, wallets.balance(userId));

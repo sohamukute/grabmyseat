@@ -50,6 +50,39 @@ public class WalletService {
         return result;
     }
 
+    @Transactional
+    public WalletResult refund(long userId, String key) {
+        if (!key.endsWith(":refund")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "refund key must end with :refund");
+        }
+        WalletResult saved = claimKey(key);
+        if (saved != null) {
+            return saved;
+        }
+        // credit back what was really debited, not what the caller says
+        String debitKey = key.substring(0, key.length() - ":refund".length()) + ":debit";
+        List<Long> debits = jdbc.queryForList("""
+                SELECT delta_paise FROM wallet_ledger
+                WHERE idempotency_key = :key AND user_id = :user
+                """, Map.of("key", debitKey, "user", userId), Long.class);
+
+        WalletResult result;
+        if (debits.isEmpty()) {
+            result = new WalletResult("NOTHING_TO_REFUND", balanceOrZero(userId));
+        } else {
+            long amount = Math.abs(debits.get(0));
+            long balance = jdbc.queryForObject("""
+                    UPDATE wallets SET balance_paise = balance_paise + :amount
+                    WHERE user_id = :user
+                    RETURNING balance_paise
+                    """, Map.of("amount", amount, "user", userId), Long.class);
+            addLedgerRow(userId, amount, key);
+            result = new WalletResult("REFUNDED", balance);
+        }
+        saveResponse(key, result);
+        return result;
+    }
+
     public long balance(long userId) {
         List<Long> rows = jdbc.queryForList("SELECT balance_paise FROM wallets WHERE user_id = :user",
                 Map.of("user", userId), Long.class);

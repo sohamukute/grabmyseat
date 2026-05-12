@@ -121,6 +121,9 @@ public class OutboxDispatcher {
                     compensator.compensate(id);
                 } catch (SagaMovedOnException e) {
                     // someone else compensated it
+                } catch (RuntimeException e) {
+                    // saga stays COMPENSATING with a deadline, the sweeper retries it
+                    log.warn("compensation of saga {} failed, leaving it to the sweeper: {}", id, e.getMessage());
                 }
                 advance(row.id());
             }

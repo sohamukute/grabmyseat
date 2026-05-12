@@ -25,9 +25,18 @@ public class WalletClient {
 
     // DEBITED or INSUFFICIENT
     public String debit(UUID sagaId, long userId, long amountPaise) {
+        return post("/wallets/{userId}/debits", userId, sagaId + ":debit", amountPaise);
+    }
+
+    // REFUNDED or NOTHING_TO_REFUND
+    public String refund(UUID sagaId, long userId, long amountPaise) {
+        return post("/wallets/{userId}/refunds", userId, sagaId + ":refund", amountPaise);
+    }
+
+    private String post(String path, long userId, String key, long amountPaise) {
         Reply reply = rest.post()
-                .uri("/wallets/{userId}/debits", userId)
-                .header("Idempotency-Key", sagaId + ":debit")
+                .uri(path, userId)
+                .header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(new AmountBody(amountPaise))
                 .retrieve()

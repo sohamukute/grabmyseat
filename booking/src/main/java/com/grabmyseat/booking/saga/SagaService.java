@@ -1,6 +1,7 @@
 package com.grabmyseat.booking.saga;
 
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -8,12 +9,14 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class SagaService {
 
-    record Saga(UUID id, UUID bookingId, long userId, long amountPaise, SagaState state, int version) {}
+    record Saga(UUID id, UUID bookingId, long userId, long amountPaise, SagaState state, int version, boolean overdue) {}
 
     private final JdbcTemplate jdbc;
+    private final long deadlineSeconds;
 
-    public SagaService(JdbcTemplate jdbc) {
+    public SagaService(JdbcTemplate jdbc, @Value("${grabmyseat.saga-deadline-seconds}") long deadlineSeconds) {
         this.jdbc = jdbc;
+        this.deadlineSeconds = deadlineSeconds;
     }
 
     // joins the caller's transaction, so the hold, the saga and the outbox row commit together
@@ -21,9 +24,9 @@ public class SagaService {
     public void start(UUID bookingId, long userId, long amountPaise) {
         UUID sagaId = UUID.randomUUID();
         jdbc.update("""
-                INSERT INTO saga_instance (id, booking_id, user_id, amount_paise, state)
-                VALUES (?, ?, ?, ?, 'STARTED')
-                """, sagaId, bookingId, userId, amountPaise);
+                INSERT INTO saga_instance (id, booking_id, user_id, amount_paise, state, deadline_at)
+                VALUES (?, ?, ?, ?, 'STARTED', now() + ? * interval '1 second')
+                """, sagaId, bookingId, userId, amountPaise, deadlineSeconds);
         insertOutbox(sagaId, "SAGA_STARTED",
                 "{\"bookingId\":\"" + bookingId + "\",\"userId\":" + userId + ",\"amountPaise\":" + amountPaise + "}");
     }
@@ -48,7 +51,7 @@ public class SagaService {
 
     Saga find(UUID sagaId) {
         return jdbc.queryForObject("""
-                SELECT id, booking_id, user_id, amount_paise, state, version
+                SELECT id, booking_id, user_id, amount_paise, state, version, deadline_at < now() AS overdue
                 FROM saga_instance WHERE id = ?
                 """, (rs, i) -> new Saga(
                         rs.getObject("id", UUID.class),
@@ -56,6 +59,7 @@ public class SagaService {
                         rs.getLong("user_id"),
                         rs.getLong("amount_paise"),
                         SagaState.valueOf(rs.getString("state")),
-                        rs.getInt("version")), sagaId);
+                        rs.getInt("version"),
+                        rs.getBoolean("overdue")), sagaId);
     }
 }
