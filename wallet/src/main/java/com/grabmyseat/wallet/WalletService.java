@@ -33,6 +33,18 @@ public class WalletService {
             return saved;
         }
 
+        // a refund for this saga already ran (sweeper beat a slow debit): never take the money now
+        lockWallet(userId);
+        String refundKey = key.substring(0, key.lastIndexOf(':')) + ":refund";
+        Integer refunded = jdbc.queryForObject(
+                "SELECT count(*) FROM processed_requests WHERE idempotency_key = :key",
+                Map.of("key", refundKey), Integer.class);
+        if (refunded > 0) {
+            WalletResult result = new WalletResult("CANCELLED", balanceOrZero(userId));
+            saveResponse(key, result);
+            return result;
+        }
+
         List<Long> updated = jdbc.queryForList("""
                 UPDATE wallets SET balance_paise = balance_paise - :amount
                 WHERE user_id = :user AND balance_paise >= :amount
@@ -59,6 +71,8 @@ public class WalletService {
         if (saved != null) {
             return saved;
         }
+        lockWallet(userId);
+
         // credit back what was really debited, not what the caller says
         String debitKey = key.substring(0, key.length() - ":refund".length()) + ":debit";
         List<Long> debits = jdbc.queryForList("""
@@ -126,6 +140,12 @@ public class WalletService {
                 INSERT INTO wallet_ledger (user_id, delta_paise, idempotency_key)
                 VALUES (:user, :delta, :key)
                 """, Map.of("user", userId, "delta", delta, "key", key));
+    }
+
+    // debit and refund of one user take turns, so each sees the other's committed rows
+    private void lockWallet(long userId) {
+        jdbc.queryForList("SELECT user_id FROM wallets WHERE user_id = :user FOR UPDATE",
+                Map.of("user", userId), Long.class);
     }
 
     private long balanceOrZero(long userId) {

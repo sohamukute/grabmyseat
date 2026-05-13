@@ -86,7 +86,8 @@ public class OutboxDispatcher {
             });
             case "DEBIT_REQUESTED" -> {
                 SagaService.Saga s = saga.find(id);
-                if (s.state() != SagaState.DEBIT_PENDING) {
+                // past the deadline the sweeper undoes it, never move forward (D36)
+                if (s.state() != SagaState.DEBIT_PENDING || s.overdue()) {
                     advance(row.id());
                     return true;
                 }

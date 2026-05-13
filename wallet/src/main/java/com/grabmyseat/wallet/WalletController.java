@@ -38,7 +38,12 @@ public class WalletController {
                                               @RequestHeader("Idempotency-Key") String key,
                                               @Valid @RequestBody AmountRequest body) {
         WalletResult result = wallets.debit(userId, body.amountPaise(), key);
-        return ResponseEntity.status(result.status().equals("INSUFFICIENT") ? 402 : 200).body(result);
+        int code = switch (result.status()) {
+            case "INSUFFICIENT" -> 402;
+            case "CANCELLED" -> 409;
+            default -> 200;
+        };
+        return ResponseEntity.status(code).body(result);
     }
 
     @PostMapping("/wallets/{userId}/refunds")
