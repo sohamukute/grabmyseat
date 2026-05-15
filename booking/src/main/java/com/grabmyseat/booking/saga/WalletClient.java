@@ -13,6 +13,7 @@ public class WalletClient {
 
     record AmountBody(long amountPaise) {}
     record Reply(String status) {}
+    record Balance(long balancePaise) {}
 
     private final RestClient rest;
 
@@ -31,6 +32,10 @@ public class WalletClient {
     // REFUNDED or NOTHING_TO_REFUND
     public String refund(UUID sagaId, long userId, long amountPaise) {
         return post("/wallets/{userId}/refunds", userId, sagaId + ":refund", amountPaise);
+    }
+
+    public long balance(long userId) {
+        return rest.get().uri("/wallets/{userId}", userId).retrieve().body(Balance.class).balancePaise();
     }
 
     private String post(String path, long userId, String key, long amountPaise) {

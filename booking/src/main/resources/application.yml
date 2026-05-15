@@ -21,5 +21,4 @@ grabmyseat:
   seed-password: ${SEED_PASSWORD:pass}
   permit-required: ${PERMIT_REQUIRED:true}
   wallet-url: ${WALLET_URL:http://localhost:8090}
-  seat-price-paise: 50000
   saga-deadline-seconds: 60

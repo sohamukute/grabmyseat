@@ -1,7 +1,14 @@
-let auth = ''
+// kept for this tab only, so a refresh does not sign you out
+let auth = sessionStorage.getItem('auth') || ''
 
 export function login(username, password) {
   auth = 'Basic ' + btoa(username + ':' + password)
+  sessionStorage.setItem('auth', auth)
+}
+
+export function logout() {
+  auth = ''
+  sessionStorage.removeItem('auth')
 }
 
 export function loggedIn() {

@@ -4,6 +4,7 @@ import com.grabmyseat.booking.booking.BookingService.BookingRequest;
 import com.grabmyseat.booking.booking.BookingService.BookingView;
 import com.grabmyseat.booking.user.UserService;
 import java.security.Principal;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
@@ -33,6 +34,11 @@ public class BookingController {
                                                   Principal principal) {
         UUID bookingId = bookings.book(users.idOf(principal), request, permit);
         return ResponseEntity.accepted().body(Map.of("bookingId", bookingId));
+    }
+
+    @GetMapping
+    public List<BookingView> mine(Principal principal) {
+        return bookings.mine(users.idOf(principal));
     }
 
     @GetMapping("/{id}")
